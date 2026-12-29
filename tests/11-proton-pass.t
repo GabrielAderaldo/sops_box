@@ -30,6 +30,10 @@ my $pass_cli = make_tool('pass-cli', <<'PERL');
 sub record { open(my $file, '>>', $_[0]) or die $!; print {$file} "$_[1]\n"; close($file) }
 record($ENV{FAKE_PASS_CALLS}, join(' ', @ARGV));
 record($ENV{FAKE_PASS_REASONS}, $ENV{PROTON_PASS_AGENT_REASON} // 'sem motivo');
+# FAKE_PASS_FAILS: quantas chamadas falham antes de o Proton "voltar".
+open(my $calls, '<', $ENV{FAKE_PASS_CALLS}) or die $!;
+my $count = () = <$calls>;
+if ($count <= ($ENV{FAKE_PASS_FAILS} // 0)) { print STDERR "falha passageira\n"; exit 1 }
 if ($ENV{FAKE_PASS_ERROR}) { print STDERR "Caused by:\n    0: $ENV{FAKE_PASS_ERROR}\n"; exit 1 }
 open(my $key, '<', $ENV{FAKE_PASS_KEY}) or die $!;
 print while <$key>;
@@ -82,6 +86,26 @@ is(line_count(error_when('failed to connect to host')), 1, 'o erro cabe numa lin
 contains(sbox(\@get, faked(PASS_CLI_BIN => '/nao/existe'))->{err}, 'não achei o `pass-cli`', 'sem pass-cli instalado, explica');
 contains(sbox(\@get, faked(FAKE_PASS_KEY => $recovery_file))->{err}, 'sops decrypt falhou',
     'chave que não abre o cofre: repassa o erro do sops');
+
+# Falha passageira do Proton: o sbox tenta mais uma vez, e só uma.
+sub calls_during {
+    my ($code) = @_;
+    write_file($calls_file, '');
+    my $result = $code->();
+    return ($result, line_count(read_file($calls_file)));
+}
+my ($result, $calls) = calls_during(sub { sbox(\@get, faked(FAKE_PASS_FAILS => 1)) });
+is($result->{out}, 'valor-ção', 'get se recupera de uma falha passageira');
+is($result->{err}, '', '…sem mostrar o erro do sops');
+is($calls, 3, '…com uma conferência e uma nova tentativa');
+calls_during(sub { sbox([qw(set b R)], faked(FAKE_PASS_FAILS => 1), stdin => "linha 1\nlinha ção\n") });
+is(sbox([qw(get b R)], faked())->{out}, "linha 1\nlinha ção\n", 'set se recupera e grava o valor inteiro');
+calls_during(sub { sbox([qw(rm b R -y)], faked(FAKE_PASS_FAILS => 1)) });
+ok(!file_matches("$vault/b.enc.yaml", qr/^R:/m), 'rm se recupera e remove a chave');
+($result, $calls) = calls_during(sub { sbox(\@get, faked(FAKE_PASS_KEY => $recovery_file)) });
+is($calls, 3, 'chave errada: não insiste além da segunda tentativa');
+($result, $calls) = calls_during(sub { sbox(\@get, faked(FAKE_PASS_ERROR => 'failed to connect to host')) });
+is($calls, 2, 'sem internet: explica sem tentar de novo');
 
 # doctor
 my $healthy = sbox(['doctor'], faked());
