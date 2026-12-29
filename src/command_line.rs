@@ -40,8 +40,12 @@ Secrets
   run <bucket> -- <cmd...>      roda o comando com os secrets como variáveis
                                 de ambiente
 
+Cofre
+  doctor                        confere sops, chave e buckets
+
 <bucket> pode ser o nome (gitlab) ou o arquivo (gitlab.enc.yaml).
-Cofre: --dir, $SOPS_BOX_DIR ou ~/secrets. Binário do sops: $SOPS_BIN."
+Cofre: --dir, $SOPS_BOX_DIR ou ~/secrets. Binário do sops: $SOPS_BIN.
+Chave age no Proton Pass: no .sbox do cofre, proton-pass: pass://cofre/item/campo"
 );
 
 const DEFAULT_CLEAR_DELAY: Duration = Duration::from_secs(45);
@@ -49,6 +53,8 @@ const DEFAULT_CLEAR_DELAY: Duration = Duration::from_secs(45);
 pub enum Command {
     ShowHelp,
     ShowVersion,
+
+    Diagnose,
 
     ListBuckets { including_hidden: bool },
     CreateBucket { bucket: String },
@@ -107,6 +113,10 @@ impl Command {
         }
 
         let command = match name.as_str() {
+            "doctor" => {
+                arguments.validate("doctor", 0..=0, &[])?;
+                Command::Diagnose
+            }
             "ls" | "list" => {
                 arguments.validate("ls", 0..=0, &["--all"])?;
                 Command::ListBuckets { including_hidden: arguments.has_flag("--all") }

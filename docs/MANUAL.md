@@ -126,6 +126,34 @@ uma chave nova.
 > **Dica:** o cofre pode (e costuma) ser um repositório git. Os buckets estão encriptados,
 > então podem ser commitados. **Nunca** commite o `keys.txt`.
 
+### Chave no Proton Pass (opcional)
+
+Em vez de deixar a chave age num arquivo, você pode guardá-la no
+[Proton Pass](https://proton.me/pass). Precisa do sops ≥ 3.10 e do
+[`pass-cli`](https://protonpass.github.io/pass-cli/) com login feito.
+
+1. No Proton Pass, crie um item com um campo oculto (ex.: `chave`) contendo a linha
+   `AGE-SECRET-KEY-…`.
+2. Na raiz do cofre, crie o arquivo `.sbox` com o endereço dela:
+
+   ```text
+   proton-pass: pass://Pessoal/sops-age/chave
+   ```
+
+3. Confira com `sbox doctor`.
+
+O `.sbox` só tem o endereço, nunca a chave, então pode ser commitado. O `sbox` não lê a
+chave: ele diz ao sops qual comando a imprime. Sem o arquivo `.sbox`, nada muda.
+
+- **Cada leitura consulta o Proton Pass.** Os comandos que precisam da chave (`get`, `set`,
+  `rm`, `show -r`, `run`, `edit`) levam alguns segundos e exigem internet. `ls`, `show` e
+  `new` não precisam dela.
+- **Tenha uma chave de recuperação.** Perder o acesso ao Proton Pass seria perder o cofre.
+  Gere uma segunda chave age, coloque as duas públicas no `.sops.yaml`
+  (`age: "age1…,age1…"`), rode `sops updatekeys <arquivo>` nos buckets existentes e guarde a
+  privada fora do computador. Para usá-la: `SOPS_AGE_KEY_FILE=<arquivo> sbox get …`.
+- **`SOPS_AGE_KEY_CMD`** já definido no ambiente vence o `.sbox`.
+
 ## 5. Sintaxe geral
 
 ```text
@@ -255,6 +283,16 @@ encripta de novo.
 - Exige bucket encriptado.
 - Fechar sem alterar não é erro (o sops sai com código 200 e o `sbox` trata isso como sucesso).
 - Útil para editar várias chaves de uma vez.
+
+---
+
+### `sbox doctor`
+
+Confere tudo que precisa funcionar para abrir um bucket: o sops, o acesso à chave no Proton
+Pass (se houver `.sbox`), buckets em texto puro e se a chave abre um dos buckets. Avisa
+quando só uma chave abre um bucket. Nunca mostra valores.
+
+Sai com 1 se achar algum problema. Avisos (`⚠`) não contam como problema.
 
 ---
 
@@ -416,6 +454,8 @@ $ sbox run pessoal -- sh -c 'curl -H "Authorization: Bearer $GITHUB_TOKEN" https
 |---|---|---|
 | `SOPS_BOX_DIR` | diretório do cofre (perde para `--dir`) | `~/secrets` |
 | `SOPS_BIN` | binário do sops a usar | `sops` do `PATH` |
+| `PASS_CLI_BIN` | binário do Proton Pass CLI | `pass-cli` do `PATH` |
+| `PROTON_PASS_AGENT_REASON` | motivo registrado quando um agente lê a chave no Proton Pass | `sbox: sops <subcomando>` |
 | `NO_COLOR` | qualquer valor desliga as cores ([no-color.org](https://no-color.org)) | cores ligadas em terminal |
 | `WAYLAND_DISPLAY` | presente → `wl-copy`; ausente → `xclip` (só no Linux; o macOS sempre usa o `NSPasteboard`) | definido pela sessão gráfica |
 | `EDITOR` | editor do `sbox edit` (lido pelo sops) | o padrão do sops |
@@ -490,6 +530,9 @@ sbox show pessoal                # quais chaves existem (sem decriptar)
 | `bucket 'x' não existe` | erro de digitação ou cofre errado | `sbox ls` (e `sbox ls -a` para os ocultos) |
 | `'x' está em TEXTO PURO` | arquivo `*.enc.yaml` criado sem o sops | `sbox encrypt x` |
 | `sops decrypt falhou (código 128)` + mensagem do sops | a chave privada não está disponível | confira `~/.config/sops/age/keys.txt` ou `SOPS_AGE_KEY_FILE` |
+| `sem login no Proton Pass` | a sessão do `pass-cli` acabou | `pass-cli login` |
+| `sem conexão com o Proton Pass` | sem internet, e a chave do cofre está lá | reconecte ou use a chave de recuperação (`SOPS_AGE_KEY_FILE`) |
+| `… não existe no Proton Pass` | endereço errado no `.sbox` | confira cofre, item e campo |
 | `o sops terminou sem erro mas não devolveu um arquivo encriptado` | `path_regex` do `.sops.yaml` não casa com `*.enc.yaml` | ajuste o `path_regex` |
 | ``não consegui executar `sops` `` | sops fora do `PATH` | instale o sops ou aponte `SOPS_BIN` |
 | `valores aninhados (mapas/listas) não são suportados` | bucket editado à mão com estrutura | o `sbox` só lida com `CHAVE: valor` de primeiro nível; use `sops` direto nesse arquivo |

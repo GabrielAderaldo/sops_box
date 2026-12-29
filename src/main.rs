@@ -14,13 +14,16 @@ mod bucket;
 mod command_line;
 mod console;
 mod dialog;
+mod doctor;
 mod file_manager;
 mod json;
 mod pasteboard;
 mod process;
+mod proton_pass;
 mod sbox;
 mod sops;
 mod vault;
+mod vault_settings;
 
 use crate::command_line::{Command, Invocation, USAGE, VERSION};
 use crate::console::Console;

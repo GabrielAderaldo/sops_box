@@ -32,6 +32,8 @@ pub enum StandardInput {
 pub enum StandardOutput {
     /// stdout e stderr vão para a memória (`ProcessResult`).
     Captured,
+    /// stdout vai para `/dev/null` e só o stderr para a memória.
+    OnlyErrorsCaptured,
     /// `/dev/null`.
     Discarded,
     Inherited,
@@ -56,6 +58,7 @@ impl ProcessResult {
 pub struct Process {
     executable: String,
     arguments: Vec<String>,
+    environment: Vec<(String, String)>,
     standard_input: StandardInput,
     standard_output: StandardOutput,
 }
@@ -66,6 +69,7 @@ impl Process {
         Process {
             executable: executable.into(),
             arguments: Vec::new(),
+            environment: Vec::new(),
             standard_input: StandardInput::Nothing,
             standard_output: StandardOutput::Captured,
         }
@@ -73,6 +77,12 @@ impl Process {
 
     pub fn arguments<Argument: AsRef<str>>(mut self, arguments: impl IntoIterator<Item = Argument>) -> Process {
         self.arguments = arguments.into_iter().map(|argument| argument.as_ref().to_owned()).collect();
+        self
+    }
+
+    /// Acrescenta uma variável só ao ambiente deste filho.
+    pub fn environment_variable(mut self, name: &str, value: &str) -> Process {
+        self.environment.push((name.into(), value.into()));
         self
     }
 
@@ -104,6 +114,7 @@ impl Process {
     fn launch(self) -> Result<std::process::Child> {
         let (stdout, stderr) = match self.standard_output {
             StandardOutput::Captured => (Stdio::piped(), Stdio::piped()),
+            StandardOutput::OnlyErrorsCaptured => (Stdio::null(), Stdio::piped()),
             StandardOutput::Discarded => (Stdio::null(), Stdio::null()),
             StandardOutput::Inherited => (Stdio::inherit(), Stdio::inherit()),
         };
@@ -116,6 +127,7 @@ impl Process {
         let launch_failed = |reason| SboxError::LaunchFailed { program: self.executable.clone(), reason };
         let mut child = Command::new(&self.executable)
             .args(&self.arguments)
+            .envs(self.environment.iter().map(|(name, value)| (name, value)))
             .stdin(stdin)
             .stdout(stdout)
             .stderr(stderr)
