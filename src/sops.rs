@@ -16,6 +16,10 @@ const KEY_COMMAND_VARIABLE: &str = "SOPS_AGE_KEY_CMD";
 /// O Proton Pass exige um motivo quando quem lê é um agente, e o registra.
 const AGENT_REASON_VARIABLE: &str = "PROTON_PASS_AGENT_REASON";
 
+/// Como o sops começa o erro quando nenhuma chave abre o arquivo. Ele para aí,
+/// antes de alterar qualquer coisa.
+const NO_KEY_MESSAGE: &str = "Failed to get the data key";
+
 /// `sops edit` sai com 200 quando o arquivo não foi alterado — não é erro.
 const EDIT_UNCHANGED_STATUS: i32 = 200;
 
@@ -99,22 +103,37 @@ impl Sops {
             .run_until_exit()?;
         guard!(
             result.succeeded() || result.termination_status == EDIT_UNCHANGED_STATUS,
-            else: self.failure("edit", result.termination_status, String::new())
+            else: self.edit_failure(result.termination_status)
         );
         Ok(())
     }
 
     /// Roda `sops <arguments>` e devolve o stdout; código ≠ 0 vira erro com o stderr do sops.
     fn run<const COUNT: usize>(&self, arguments: [&str; COUNT], input: StandardInput) -> Result<Vec<u8>> {
-        let result = self
-            .process(arguments[0])
-            .arguments(arguments)
-            .standard_input(input)
-            .standard_output(StandardOutput::Captured)
-            .run_until_exit()?;
+        let attempt = |input: StandardInput| {
+            self.process(arguments[0])
+                .arguments(arguments)
+                .standard_input(input)
+                .standard_output(StandardOutput::Captured)
+                .run_until_exit()
+        };
+        let mut result = attempt(input.clone())?;
+        if let Some(proton_pass) = &self.proton_pass
+            && !result.succeeded()
+            && result.standard_error_text().contains(NO_KEY_MESSAGE)
+        {
+            // Ou o Proton Pass diz por que não entrega a chave, ou a falha já
+            // passou e vale tentar de novo, uma vez só.
+            proton_pass.check_access()?;
+            result = attempt(input)?;
+        }
         guard!(
             result.succeeded(),
-            else: self.failure(arguments[0], result.termination_status, result.standard_error_text())
+            else: SboxError::SopsFailed {
+                subcommand: arguments[0].into(),
+                status: result.termination_status,
+                standard_error: result.standard_error_text(),
+            }
         );
         Ok(result.standard_output)
     }
@@ -133,15 +152,15 @@ impl Sops {
         process.environment_variable(AGENT_REASON_VARIABLE, &format!("sbox: sops {subcommand}"))
     }
 
-    /// Se a chave vem do Proton Pass e é ela que está falhando, diz isso; senão,
-    /// repassa o erro do sops.
-    fn failure(&self, subcommand: &str, status: i32, standard_error: String) -> SboxError {
-        let key_failure = self
-            .proton_pass
-            .as_ref()
-            .filter(|_| needs_private_key(subcommand))
-            .and_then(|proton_pass| proton_pass.check_access().err());
-        key_failure.unwrap_or_else(|| SboxError::SopsFailed { subcommand: subcommand.into(), status, standard_error })
+    /// O `edit` usa o terminal do usuário: não dá para ler o erro do sops nem
+    /// repetir sozinho. Se for a chave que está falhando, diz isso.
+    fn edit_failure(&self, status: i32) -> SboxError {
+        let key_failure = self.proton_pass.as_ref().and_then(|proton_pass| proton_pass.check_access().err());
+        key_failure.unwrap_or_else(|| SboxError::SopsFailed {
+            subcommand: "edit".into(),
+            status,
+            standard_error: String::new(),
+        })
     }
 }
 

@@ -148,6 +148,8 @@ chave: ele diz ao sops qual comando a imprime. Sem o arquivo `.sbox`, nada muda.
 - **Cada leitura consulta o Proton Pass.** Os comandos que precisam da chave (`get`, `set`,
   `rm`, `show -r`, `run`, `edit`) levam alguns segundos e exigem internet. `ls`, `show` e
   `new` não precisam dela.
+- **Falha passageira:** se o Proton Pass falhar e logo voltar a responder, o `sbox` tenta mais
+  uma vez sozinho (menos no `edit`).
 - **Tenha uma chave de recuperação.** Perder o acesso ao Proton Pass seria perder o cofre.
   Gere uma segunda chave age, coloque as duas públicas no `.sops.yaml`
   (`age: "age1…,age1…"`), rode `sops updatekeys <arquivo>` nos buckets existentes e guarde a

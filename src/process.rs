@@ -19,6 +19,7 @@ impl ProcessInfo {
     }
 }
 
+#[derive(Clone)]
 pub enum StandardInput {
     /// `/dev/null`.
     Nothing,
