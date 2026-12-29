@@ -48,6 +48,9 @@ que manipula segredos, cada dependência a menos é uma cadeia de suprimentos a 
 | `vault.rs` | `Vault`: localiza o cofre e lista os buckets |
 | `bucket.rs` | `Bucket` (nome ↔ arquivo), `BucketSummary` (chaves lidas sem decriptar), `Secret` |
 | `sops.rs` | `Sops`: `decrypt`, `set`, `unset`, `encrypt`, `encrypt_in_place`, `edit` |
+| `vault_settings.rs` | `VaultSettings`: lê o `.sbox` do cofre |
+| `proton_pass.rs` | `ProtonPass`: monta o `SOPS_AGE_KEY_CMD` e explica as falhas do `pass-cli` |
+| `doctor.rs` | `Doctor`: as conferências do `sbox doctor` |
 | `json.rs` | `JSONEncoder`/`JSONDecoder` mínimos: strings na ida, objeto plano `{"K": "v"}` na volta |
 | `process.rs` | `Process` (builder de processo filho), `ProcessResult`, `ProcessInfo` |
 | `file_manager.rs` | `FileManager`: arquivos e diretórios, sem nunca sobrescrever |
@@ -96,27 +99,31 @@ mudanças nessas áreas pedem teste em `tests/`.
 6. **O terminal nunca fica sem eco.** O `EchoGuard` religa o eco no `Drop`, e um handler de
    `SIGINT` religa antes de sair com 130.
 
+7. **A chave privada não passa por argumento, disco nem ambiente.** Com `.sbox`, ela vai do
+   `pass-cli` ao sops por um pipe. O `SOPS_AGE_KEY_CMD` leva só o endereço, e só ao sops: o
+   comando do `run` não o recebe do `sbox`.
+
 ### Arquivos
 
-7. **Nunca sobrescrever.** Criar = gravar num temporário (`0600`, `create_new`), `fsync` e
+8. **Nunca sobrescrever.** Criar = gravar num temporário (`0600`, `create_new`), `fsync` e
    publicar com `link()`, que falha se o destino existir. Renomear = `link()` + `unlink()`.
    Nenhum caminho de código usa `rename()` sobre um destino existente.
-8. **Nunca deixar arquivo vazio ou pela metade.** Se qualquer passo da criação falhar, o
+9. **Nunca deixar arquivo vazio ou pela metade.** Se qualquer passo da criação falhar, o
    destino não aparece e o temporário é removido.
 
 ### Processos
 
-9. **Todo código de saída do sops é conferido**, e o stderr dele é repassado no erro. Falha
+10. **Todo código de saída do sops é conferido**, e o stderr dele é repassado no erro. Falha
    silenciosa aqui significaria segredo perdido. A exceção documentada é o `sops edit`
    devolver 200 (arquivo não alterado).
-10. **O diretório de trabalho é o cofre**, porque o sops procura o `.sops.yaml` a partir do
+11. **O diretório de trabalho é o cofre**, porque o sops procura o `.sops.yaml` a partir do
     arquivo. O comando do `run` volta ao diretório original do usuário antes do `exec`.
-11. **O `run` usa `exec`**: o `sbox` é substituído pelo comando, sem processo intermediário
+12. **O `run` usa `exec`**: o `sbox` é substituído pelo comando, sem processo intermediário
     segurando os segredos em memória.
 
 ### Leitura sem decriptar
 
-12. `ls` e `show` (sem `-r`) leem **só os nomes das chaves** direto do YAML, porque o sops
+13. `ls` e `show` (sem `-r`) leem **só os nomes das chaves** direto do YAML, porque o sops
     não encripta chaves. Isso não precisa da chave privada nem chama o sops. O parser
     considera chave toda linha de primeiro nível (sem indentação, sem `#`, sem `-`) antes de
     `:`, inclusive com aspas.
@@ -146,6 +153,7 @@ o contrato comum da versão em Rust e da versão Windows em C# (`windows/`). Ela
   pontas, coisas que parecem JSON, YAML ou `ENC[…]`);
 - falhas do sops simuladas com `SOPS_BIN=false`, `SOPS_BIN=true` e um sops falso que
   devolve JSON arbitrário;
+- a chave no Proton Pass e o `doctor`, com um `pass-cli` falso;
 - clipboard, no macOS (incluindo as marcas do nspasteboard.org, lidas via JXA) ou quando há
   sessão gráfica e `xclip`;
 - interoperabilidade com outro binário, se passado como segundo argumento.
@@ -162,4 +170,6 @@ No CI, a suíte roda com uma chave age descartável, gerada a cada execução
 | só `CHAVE: valor` de primeiro nível | modelo mental simples, mapeia direto para variáveis de ambiente | suporte a caminhos aninhados |
 | `link()` em vez de `rename()` | `rename()` sobrescreve o destino em silêncio | `rename()` com checagem prévia (tem corrida) |
 | confirmação pelo `/dev/tty` | funciona mesmo com stdin redirecionado; sem terminal, a resposta é "não" | ler a confirmação do stdin |
+| Proton Pass guarda só a chave age | os segredos seguem em arquivos sops, com histórico no git e leitura das chaves sem rede | um item do Proton por bucket: o `pass-cli item update` só recebe valores por argumento |
+| buscar a chave a cada uso | nenhuma cópia no computador | guardar no Chaves do macOS: mais rápido, mas o logout do Proton não a apagaria |
 | mensagens no stderr | o stdout fica só com dados, seguro para pipes | tudo no stdout |

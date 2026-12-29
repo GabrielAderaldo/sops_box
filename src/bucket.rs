@@ -58,10 +58,13 @@ impl Bucket {
     /// os valores, os nomes ficam em texto claro. Barato e não precisa da chave age.
     pub fn summarize(&self) -> Result<BucketSummary> {
         let contents = FileManager::contents(&self.file_name)?;
-        let mut summary = BucketSummary { keys: Vec::new(), is_encrypted: false };
+        let mut summary = BucketSummary { keys: Vec::new(), is_encrypted: false, recipient_count: 0 };
 
         for line in String::from_utf8_lossy(&contents).lines() {
             let Some(first_character) = line.chars().next() else { continue };
+            if summary.is_encrypted && is_recipient(line) {
+                summary.recipient_count += 1;
+            }
             // Indentado, comentário ou item de lista: não é chave de primeiro nível.
             if matches!(first_character, ' ' | '\t' | '#' | '-') {
                 continue;
@@ -91,12 +94,22 @@ pub struct BucketSummary {
     pub keys: Vec<String>,
     /// Tem o bloco `sops:` no final.
     pub is_encrypted: bool,
+    /// Quantas chaves mestras (age, PGP, KMS…) abrem o bucket.
+    pub recipient_count: usize,
 }
 
 impl BucketSummary {
     pub fn contains_key(&self, key: &str) -> bool {
         self.keys.iter().any(|existing| existing == key)
     }
+}
+
+/// Uma chave mestra no bloco `sops:`. Cada provedor a identifica com um campo.
+fn is_recipient(line: &str) -> bool {
+    let field = line.trim_start().trim_start_matches("- ");
+    ["recipient:", "fp:", "arn:", "resource_id:", "vault_url:", "vault_address:"]
+        .iter()
+        .any(|name| field.starts_with(name))
 }
 
 /// `"CHAVE": valor` ou `'CHAVE': valor`.

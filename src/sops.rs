@@ -9,18 +9,37 @@ use crate::bucket::{Bucket, Secret};
 use crate::error::{Result, SboxError};
 use crate::json::{JSONDecoder, JSONEncoder};
 use crate::process::{Process, ProcessInfo, StandardInput, StandardOutput};
+use crate::proton_pass::ProtonPass;
+
+/// O comando que imprime a chave age (sops ≥ 3.10).
+const KEY_COMMAND_VARIABLE: &str = "SOPS_AGE_KEY_CMD";
+/// O Proton Pass exige um motivo quando quem lê é um agente, e o registra.
+const AGENT_REASON_VARIABLE: &str = "PROTON_PASS_AGENT_REASON";
 
 /// `sops edit` sai com 200 quando o arquivo não foi alterado — não é erro.
 const EDIT_UNCHANGED_STATUS: i32 = 200;
 
 pub struct Sops {
     executable: String,
+    proton_pass: Option<ProtonPass>,
 }
 
 impl Sops {
     /// `$SOPS_BIN`, ou `sops` do PATH.
-    pub fn from_environment() -> Sops {
-        Sops { executable: ProcessInfo::environment("SOPS_BIN").unwrap_or_else(|| "sops".into()) }
+    pub fn from_environment(proton_pass: Option<ProtonPass>) -> Sops {
+        // Quem já exportou `SOPS_AGE_KEY_CMD` escolheu outra origem: ela vence.
+        let proton_pass = proton_pass.filter(|_| ProcessInfo::environment(KEY_COMMAND_VARIABLE).is_none());
+        Sops { executable: ProcessInfo::environment("SOPS_BIN").unwrap_or_else(|| "sops".into()), proton_pass }
+    }
+
+    pub fn proton_pass(&self) -> Option<&ProtonPass> {
+        self.proton_pass.as_ref()
+    }
+
+    /// A primeira linha de `sops --version`, sem procurar atualizações na rede.
+    pub fn version(&self) -> Result<String> {
+        let output = self.run(["--version", "--disable-version-check"], StandardInput::Nothing)?;
+        Ok(String::from_utf8_lossy(&output).lines().next().unwrap_or_default().to_owned())
     }
 
     pub fn decrypt(&self, bucket: &Bucket) -> Result<Vec<Secret>> {
@@ -72,37 +91,61 @@ impl Sops {
 
     /// Abre o bucket no `$EDITOR`, com o terminal do usuário.
     pub fn edit(&self, bucket: &Bucket) -> Result<()> {
-        let result = Process::new(&self.executable)
+        let result = self
+            .process("edit")
             .arguments(["edit", &bucket.file_name])
             .standard_input(StandardInput::Inherited)
             .standard_output(StandardOutput::Inherited)
             .run_until_exit()?;
         guard!(
             result.succeeded() || result.termination_status == EDIT_UNCHANGED_STATUS,
-            else: SboxError::SopsFailed {
-                subcommand: "edit".into(),
-                status: result.termination_status,
-                standard_error: String::new(),
-            }
+            else: self.failure("edit", result.termination_status, String::new())
         );
         Ok(())
     }
 
     /// Roda `sops <arguments>` e devolve o stdout; código ≠ 0 vira erro com o stderr do sops.
     fn run<const COUNT: usize>(&self, arguments: [&str; COUNT], input: StandardInput) -> Result<Vec<u8>> {
-        let result = Process::new(&self.executable)
+        let result = self
+            .process(arguments[0])
             .arguments(arguments)
             .standard_input(input)
             .standard_output(StandardOutput::Captured)
             .run_until_exit()?;
         guard!(
             result.succeeded(),
-            else: SboxError::SopsFailed {
-                subcommand: arguments[0].into(),
-                status: result.termination_status,
-                standard_error: result.standard_error_text(),
-            }
+            else: self.failure(arguments[0], result.termination_status, result.standard_error_text())
         );
         Ok(result.standard_output)
     }
+
+    /// O sops, já sabendo de onde vem a chave. A variável vai só para ele: o
+    /// comando do `run` não a recebe.
+    fn process(&self, subcommand: &str) -> Process {
+        let process = Process::new(&self.executable);
+        let Some(proton_pass) = self.proton_pass.as_ref().filter(|_| needs_private_key(subcommand)) else {
+            return process;
+        };
+        let process = process.environment_variable(KEY_COMMAND_VARIABLE, &proton_pass.key_command());
+        if ProcessInfo::environment(AGENT_REASON_VARIABLE).is_some() {
+            return process;
+        }
+        process.environment_variable(AGENT_REASON_VARIABLE, &format!("sbox: sops {subcommand}"))
+    }
+
+    /// Se a chave vem do Proton Pass e é ela que está falhando, diz isso; senão,
+    /// repassa o erro do sops.
+    fn failure(&self, subcommand: &str, status: i32, standard_error: String) -> SboxError {
+        let key_failure = self
+            .proton_pass
+            .as_ref()
+            .filter(|_| needs_private_key(subcommand))
+            .and_then(|proton_pass| proton_pass.check_access().err());
+        key_failure.unwrap_or_else(|| SboxError::SopsFailed { subcommand: subcommand.into(), status, standard_error })
+    }
+}
+
+/// Encriptar usa só a chave pública do `.sops.yaml`; o resto precisa da privada.
+fn needs_private_key(subcommand: &str) -> bool {
+    matches!(subcommand, "decrypt" | "set" | "unset" | "edit")
 }

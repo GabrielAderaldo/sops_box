@@ -11,11 +11,13 @@ use crate::bucket::{Bucket, Secret};
 use crate::command_line::{Command, SecretDestination, ValueSource};
 use crate::console::{Console, Style};
 use crate::dialog::Dialog;
+use crate::doctor::Doctor;
 use crate::error::{Result, SboxError};
 use crate::file_manager::FileManager;
 use crate::pasteboard::Pasteboard;
 use crate::sops::Sops;
 use crate::vault::Vault;
+use crate::vault_settings::VaultSettings;
 
 const MASKED_VALUE: &str = "••••••••";
 
@@ -31,12 +33,15 @@ impl Sbox {
     pub fn open(vault: Vault) -> Result<Sbox> {
         let caller_directory = FileManager::current_directory_path();
         FileManager::change_current_directory_path(&vault.directory)?;
-        Ok(Sbox { vault, sops: Sops::from_environment(), caller_directory })
+        let settings = VaultSettings::load()?;
+        Ok(Sbox { vault, sops: Sops::from_environment(settings.proton_pass), caller_directory })
     }
 
     pub fn run(&self, command: Command) -> Result<()> {
         match command {
             Command::ShowHelp | Command::ShowVersion => unreachable!("tratados no main, antes de abrir o cofre"),
+
+            Command::Diagnose => Doctor::examine(&self.vault, &self.sops),
 
             Command::ListBuckets { including_hidden } => self.list_buckets(including_hidden),
             Command::CreateBucket { bucket } => self.create_bucket(&bucket),

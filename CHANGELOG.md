@@ -7,6 +7,14 @@ adota o [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+### Adicionado
+
+- A chave age pode ficar no Proton Pass: um arquivo `.sbox` no cofre, com
+  `proton-pass: pass://cofre/item/campo`, faz o sops buscá-la pelo `pass-cli` a cada uso.
+  Opcional; precisa do sops ≥ 3.10.
+- `sbox doctor`: confere o sops, o acesso à chave e os buckets, e avisa quando só uma chave
+  abre um bucket.
+
 ### Mudado
 
 - A suíte de ponta a ponta saiu do `tests/tests.sh` (bash) para `tests/*.t` em Perl 5, só com

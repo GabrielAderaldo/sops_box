@@ -70,12 +70,17 @@ sbox mv pessoal casa             # renomeia, sem nunca sobrescrever
 sbox del casa                    # apaga o bucket (pede confirmação)
 sbox encrypt velho               # encripta um bucket em texto puro
 sbox edit pessoal                # abre no $EDITOR via sops edit
+sbox doctor                      # confere sops, chave e buckets
 ```
+
+A chave age pode ficar no [Proton Pass](docs/MANUAL.md#chave-no-proton-pass-opcional) em vez
+de num arquivo.
 
 | variável | efeito |
 |---|---|
 | `SOPS_BOX_DIR` | cofre (padrão `~/secrets`; ou `--dir`) |
 | `SOPS_BIN` | binário do sops (padrão: `sops` no `PATH`) |
+| `PASS_CLI_BIN` | binário do Proton Pass CLI (padrão: `pass-cli` no `PATH`) |
 | `NO_COLOR` | desliga as cores |
 
 ## Documentação

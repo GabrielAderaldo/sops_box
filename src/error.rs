@@ -28,6 +28,17 @@ pub enum SboxError {
     BucketAlreadyExists { bucket: String },
     BucketIsPlaintext { bucket: String },
 
+    // Chave no Proton Pass
+    InvalidSettings { line: usize },
+    InvalidProtonPassReference(String),
+    ProtonPassNotInstalled,
+    ProtonPassLoggedOut,
+    ProtonPassUnreachable,
+    ProtonPassItemNotFound { reference: String },
+    ProtonPassFailed { status: i32, standard_error: String },
+    BucketDoesNotOpen { bucket: String, reason: Box<SboxError> },
+    DoctorFoundProblems { count: usize },
+
     // Secrets
     InvalidKey,
     SecretNotFound { key: String, bucket: String },
@@ -77,6 +88,33 @@ impl fmt::Display for SboxError {
             BucketIsPlaintext { bucket } => {
                 write!(formatter, "'{bucket}' está em TEXTO PURO — encripte antes: sbox encrypt {bucket}")
             }
+
+            InvalidSettings { line } => {
+                write!(formatter, ".sbox, linha {line}: não entendi — o formato é proton-pass: pass://cofre/item/campo")
+            }
+            InvalidProtonPassReference(reference) => {
+                write!(formatter, "'{reference}' não é um endereço do Proton Pass — use pass://cofre/item/campo")
+            }
+            ProtonPassNotInstalled => {
+                write!(formatter, "a chave está no Proton Pass, mas não achei o `pass-cli` (PATH ou PASS_CLI_BIN)")
+            }
+            ProtonPassLoggedOut => write!(formatter, "sem login no Proton Pass — entre com: pass-cli login"),
+            ProtonPassUnreachable => write!(
+                formatter,
+                "sem conexão com o Proton Pass, e a chave do cofre está lá (offline, só com a chave de recuperação)"
+            ),
+            ProtonPassItemNotFound { reference } => {
+                write!(formatter, "{reference} não existe no Proton Pass — confira o .sbox do cofre")
+            }
+            ProtonPassFailed { status, standard_error } => {
+                write!(formatter, "pass-cli falhou (código {status})")?;
+                if !standard_error.is_empty() {
+                    write!(formatter, ":\n{standard_error}")?;
+                }
+                Ok(())
+            }
+            BucketDoesNotOpen { bucket, reason } => write!(formatter, "{bucket} não abre: {reason}"),
+            DoctorFoundProblems { count } => write!(formatter, "{count} problema(s) encontrado(s)"),
 
             InvalidKey => write!(formatter, "nome de chave inválido"),
             SecretNotFound { key, bucket } => {
